@@ -22,6 +22,7 @@ import {
   type MessageCategory,
 } from './data/tributeData';
 import { CELEBRATION_TRACKS, musicEngine } from './utils/musicEngine';
+import heroGraduationImg from './assets/images/hero_tami_graduation_1796433220519.jpg';
 
 const STORAGE_TOASTS_KEY = 'tami_grad_toasts_2026';
 
@@ -353,7 +354,7 @@ export default function App() {
                   }`}
                 >
                   <ResilientImage
-                    src="/src/assets/images/hero_tami_graduation_1796433220519.jpg"
+                    src={heroGraduationImg}
                     alt="Birrete negro de graduación con borla dorada junto a un diploma con cinta champán y peonías blancas"
                     title="Felicidades, Tami · Promoción 2026"
                     className="w-full h-full object-cover transition-transform duration-700 hover:scale-[1.03]"
