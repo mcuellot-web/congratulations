@@ -70,44 +70,49 @@ export default function App() {
 
   // Autoplay default graduation music + opening celebration shower
   useEffect(() => {
-    let active = true;
+    const events: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'mousedown',
+      'touchend',
+      'click',
+      'keydown',
+    ];
+
+    const unlockOnGesture = () => {
+      if (userPausedRef.current) return;
+      musicEngine.unlockSynchronously();
+    };
+
+    const cleanupListeners = () => {
+      events.forEach((evt) => window.removeEventListener(evt, unlockOnGesture));
+    };
+
+    const unsubscribe = musicEngine.subscribe((playing, contextRunning) => {
+      setIsMusicPlaying(playing);
+      setAwaitingGesture(!contextRunning && !userPausedRef.current);
+      if (playing && contextRunning) {
+        cleanupListeners();
+      }
+    });
 
     const welcomeTimer = window.setTimeout(() => {
       confettiRef.current?.graduationShower();
     }, 320);
 
-    const tryStartAudio = async () => {
-      const started = await musicEngine.tryAutoStart();
-      if (!active) return;
-      if (started) {
-        setIsMusicPlaying(true);
-        setAwaitingGesture(false);
-      }
-    };
-
-    void tryStartAudio();
-
-    const unlockOnGesture = async () => {
-      if (!active || userPausedRef.current) return;
-      const started = await musicEngine.tryAutoStart();
-      if (!active) return;
-      if (started) {
-        setIsMusicPlaying(true);
-        setAwaitingGesture(false);
-        window.removeEventListener('pointerdown', unlockOnGesture);
-        window.removeEventListener('keydown', unlockOnGesture);
-      }
-    };
-
-    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
-    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+    // Attempt immediate autoplay on mount
+    const started = musicEngine.tryAutoStart();
+    if (started) {
+      setIsMusicPlaying(true);
+      setAwaitingGesture(false);
+    } else {
+      events.forEach((evt) => window.addEventListener(evt, unlockOnGesture, { passive: true }));
+    }
 
     return () => {
-      active = false;
       clearTimeout(welcomeTimer);
-      window.removeEventListener('pointerdown', unlockOnGesture);
-      window.removeEventListener('keydown', unlockOnGesture);
-      musicEngine.pause();
+      cleanupListeners();
+      unsubscribe();
+      musicEngine.pause(false);
     };
   }, []);
 

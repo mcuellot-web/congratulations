@@ -250,10 +250,24 @@ class CelebrationMusicEngine {
   private reverbNode: ConvolverNode | null = null;
   private timerId: number | null = null;
   private isPlaying = false;
+  private manuallyPaused = false;
   private currentTrackIndex = 0;
   private currentStep = 0;
   private volume = 0.55;
   private isMuted = false;
+  private stateListeners = new Set<(playing: boolean, contextRunning: boolean) => void>();
+
+  public subscribe(listener: (playing: boolean, contextRunning: boolean) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  private notifyListeners() {
+    const running = this.ctx?.state === 'running';
+    this.stateListeners.forEach((cb) => cb(this.isPlaying && running, running));
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -281,6 +295,19 @@ class CelebrationMusicEngine {
         this.reverbNode.connect(wetGain);
         wetGain.connect(this.analyser);
       }
+
+      this.ctx.onstatechange = () => {
+        if (this.ctx?.state === 'running' && !this.manuallyPaused) {
+          if (!this.isPlaying) {
+            this.start();
+          } else {
+            this.scheduleStep();
+            this.notifyListeners();
+          }
+        } else {
+          this.notifyListeners();
+        }
+      };
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
@@ -387,17 +414,35 @@ class CelebrationMusicEngine {
     this.currentStep = (this.currentStep + 1) % track.totalSteps;
   }
 
-  public async tryAutoStart(): Promise<boolean> {
+  public tryAutoStart(): boolean {
     const ctx = this.ensureContext();
     if (!ctx) return false;
-    try {
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-    } catch {
-      return false;
-    }
+    this.manuallyPaused = false;
     if (ctx.state === 'running') {
+      this.start();
+      return true;
+    }
+    this.notifyListeners();
+    return false;
+  }
+
+  public unlockSynchronously(): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      // Synchronous resume + silent 1-sample buffer unlock for iOS Safari / WebKit
+      void ctx.resume().catch(() => {});
+      try {
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
+      } catch {
+        // Ignore if context is not ready
+      }
+    }
+    if (!this.manuallyPaused && ctx.state === 'running') {
       this.start();
       return true;
     }
@@ -407,39 +452,55 @@ class CelebrationMusicEngine {
   public start() {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (this.isPlaying) return;
+    this.manuallyPaused = false;
+    if (this.isPlaying) {
+      this.notifyListeners();
+      return;
+    }
     this.isPlaying = true;
     const track = CELEBRATION_TRACKS[this.currentTrackIndex];
     const intervalMs = ((60 / track.bpm) / 2) * 1000;
-    this.scheduleStep();
+    if (ctx.state === 'running') {
+      this.scheduleStep();
+    }
     this.timerId = window.setInterval(() => {
       this.scheduleStep();
     }, intervalMs);
+    this.notifyListeners();
   }
 
-  public pause() {
+  public pause(manual = true) {
+    if (manual) {
+      this.manuallyPaused = true;
+    }
     this.isPlaying = false;
     if (this.timerId !== null) {
       clearInterval(this.timerId);
       this.timerId = null;
     }
+    this.notifyListeners();
   }
 
   public toggle(): boolean {
-    if (this.isPlaying) {
-      this.pause();
+    if (this.isPlaying && this.ctx?.state === 'running') {
+      this.pause(true);
+      return false;
     } else {
+      this.manuallyPaused = false;
+      this.unlockSynchronously();
       this.start();
+      return true;
     }
-    return this.isPlaying;
   }
 
   public selectTrack(index: number, autoPlay = true) {
     const wasPlaying = this.isPlaying;
-    this.pause();
+    this.pause(false);
     this.currentTrackIndex = (index + CELEBRATION_TRACKS.length) % CELEBRATION_TRACKS.length;
     this.currentStep = 0;
     if (autoPlay || wasPlaying) {
+      this.manuallyPaused = false;
+      this.unlockSynchronously();
       this.start();
     }
   }
@@ -463,11 +524,11 @@ class CelebrationMusicEngine {
   }
 
   public getPlaying(): boolean {
-    return this.isPlaying;
+    return this.isPlaying && this.ctx?.state === 'running';
   }
 
   public getFrequencyBars(count = 6): number[] {
-    if (!this.analyser || !this.isPlaying) {
+    if (!this.analyser || !this.isPlaying || this.ctx?.state !== 'running') {
       return Array.from({ length: count }, () => 0.15);
     }
     const data = new Uint8Array(this.analyser.frequencyBinCount);
