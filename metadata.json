@@ -1,0 +1,6 @@
+{
+  "name": "Felicidades Tami · Graduación 2026",
+  "description": "Celebración moderna y festiva de graduación de Miguel para Tami, con mensajes personalizados, galería y música en vivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
